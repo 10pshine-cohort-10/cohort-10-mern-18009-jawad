@@ -7,5 +7,5 @@ reviews:
       - main
       - develop
   path_instructions:
-    - path: "**/*"
-      instructions: "Flag missing TypeScript types as HIGH. Flag async/await without try-catch as MEDIUM. Check React component structure and missing prop validation."
+    - path: "backend/**"
+      instructions: "Review backend security, authorization, validation, sensitive-data redaction, and meaningful test coverage. Flag weakened type safety. For asynchronous errors, verify that failures are handled locally when cleanup or recovery is required, or intentionally propagated to the Express 5 global error handler; do not require redundant try/catch blocks."
