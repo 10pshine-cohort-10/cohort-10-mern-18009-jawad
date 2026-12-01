@@ -13,27 +13,38 @@ const allowedDetectedMimeTypes = new Set([
   "image/webp",
 ]);
 
-export const uploadProfileImageMiddleware = multer({
-  storage: multer.memoryStorage(),
+const profileImageUploadLimits = {
+  files: 1,
+  fields: 8,
+  fieldSize: 16 * 1024,
+  parts: 9,
+  fileSize: env.MAX_PROFILE_IMAGE_SIZE_MB * 1024 * 1024,
+} satisfies NonNullable<multer.Options["limits"]>;
 
-  limits: {
-    files: 1,
-    fileSize: env.MAX_PROFILE_IMAGE_SIZE_MB * 1024 * 1024,
-  },
+export const createProfileImageUploadMiddleware = (
+  limits: NonNullable<multer.Options["limits"]> = profileImageUploadLimits,
+) =>
+  multer({
+    storage: multer.memoryStorage(),
 
-  fileFilter: (_request, file, callback) => {
-    if (!allowedMimeTypes.has(file.mimetype)) {
-      callback(
-        new AppError("Profile image must be JPEG, PNG or WebP", 400, {
-          code: "INVALID_PROFILE_IMAGE_TYPE",
-        }),
-      );
-      return;
-    }
+    limits,
 
-    callback(null, true);
-  },
-});
+    fileFilter: (_request, file, callback) => {
+      if (!allowedMimeTypes.has(file.mimetype)) {
+        callback(
+          new AppError("Profile image must be JPEG, PNG or WebP", 400, {
+            code: "INVALID_PROFILE_IMAGE_TYPE",
+          }),
+        );
+        return;
+      }
+
+      callback(null, true);
+    },
+  });
+
+export const uploadProfileImageMiddleware =
+  createProfileImageUploadMiddleware();
 
 export const validateProfileImage: RequestHandler = async (
   request,

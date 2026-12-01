@@ -21,13 +21,6 @@ export const updateProfileSchema = z
       )
       .optional(),
 
-    email: z
-      .string()
-      .trim()
-      .email("A valid email address is required")
-      .transform((value) => value.toLowerCase())
-      .optional(),
-
     phoneNumber: z
       .string()
       .trim()
@@ -57,3 +50,34 @@ export const updateProfileSchema = z
   });
 
 export type UpdateProfileInput = z.infer<typeof updateProfileSchema>;
+
+const emailSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .email("A valid email address is required")
+  .max(255);
+
+export const requestEmailChangeSchema = z
+  .object({
+    email: emailSchema,
+    currentPassword: z.string().min(1, "Current password is required"),
+  })
+  .strict();
+
+export type RequestEmailChangeInput = z.infer<
+  typeof requestEmailChangeSchema
+>;
+
+export const verifyEmailChangeSchema = z
+  .object({
+    otp: z
+      .string()
+      .trim()
+      .regex(/^\d{6}$/, "OTP must contain exactly 6 digits"),
+  })
+  .strict();
+
+export type VerifyEmailChangeInput = z.infer<
+  typeof verifyEmailChangeSchema
+>;

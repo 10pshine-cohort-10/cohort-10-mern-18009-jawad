@@ -73,3 +73,27 @@ export const resetPasswordLimiter = rateLimit({
     code: "PASSWORD_RESET_RATE_LIMITED",
   },
 });
+
+export const emailChangeRequestLimiter = rateLimit({
+  windowMs: FIFTEEN_MINUTES_MS,
+  limit: 3,
+  standardHeaders: "draft-7",
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message: "Too many email change requests. Please try again later.",
+    code: "EMAIL_CHANGE_RATE_LIMITED",
+  },
+});
+
+export const emailChangeVerificationLimiter = rateLimit({
+  windowMs: FIFTEEN_MINUTES_MS,
+  limit: 10,
+  standardHeaders: "draft-7",
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message: "Too many email verification attempts. Please try again later.",
+    code: "EMAIL_CHANGE_VERIFICATION_RATE_LIMITED",
+  },
+});

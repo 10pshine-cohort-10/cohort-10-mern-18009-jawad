@@ -7,6 +7,7 @@ import type {
   UpdateNoteInput,
   UpdateNotePinnedStatusInput,
 } from "./note.schema.js";
+import { NOTE_TITLE_MAX_LENGTH } from "./note.schema.js";
 import {
   hasMeaningfulNoteContent,
   sanitizeNoteContent,
@@ -23,6 +24,16 @@ const createInvalidContentError = (): AppError => {
   return new AppError("Note content must contain valid text", 400, {
     code: "NOTE_CONTENT_REQUIRED",
   });
+};
+
+const createTitleTooLongError = (): AppError => {
+  return new AppError(
+    `Note title cannot exceed ${NOTE_TITLE_MAX_LENGTH} characters after sanitization`,
+    400,
+    {
+      code: "NOTE_TITLE_TOO_LONG",
+    },
+  );
 };
 
 const createNoteNotFoundError = (): AppError => {
@@ -53,6 +64,10 @@ export const createNoteForUser = async (
 
   if (sanitizedTitle.length === 0) {
     throw createInvalidTitleError();
+  }
+
+  if (Array.from(sanitizedTitle).length > NOTE_TITLE_MAX_LENGTH) {
+    throw createTitleTooLongError();
   }
 
   const sanitizedContent = sanitizeNoteContent(input.content);
@@ -224,6 +239,10 @@ export const updateNoteForUser = async (
 
     if (sanitizedTitle.length === 0) {
       throw createInvalidTitleError();
+    }
+
+    if (Array.from(sanitizedTitle).length > NOTE_TITLE_MAX_LENGTH) {
+      throw createTitleTooLongError();
     }
 
     updateData.title = sanitizedTitle;

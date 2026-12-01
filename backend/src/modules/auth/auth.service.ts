@@ -262,21 +262,34 @@ export const requestPasswordReset = async (
       expiresInMinutes: env.PASSWORD_RESET_OTP_TTL_MINUTES,
     });
   } catch (error) {
-    const cleanup = await authRepository.deletePasswordResetChallenge(
-      challenge.id,
-      otpHash,
-    );
+    let challengeRemoved = false;
+
+    try {
+      const cleanup = await authRepository.deletePasswordResetChallenge(
+        challenge.id,
+        otpHash,
+        expiresAt,
+      );
+      challengeRemoved = cleanup.count > 0;
+    } catch (cleanupError) {
+      logger.error(
+        {
+          err: cleanupError,
+          userId: user.id,
+        },
+        "Failed to clean up an undelivered password reset challenge",
+      );
+    }
 
     logger.error(
       {
         err: error,
         userId: user.id,
-        challengeRemoved: cleanup.count > 0,
+        challengeRemoved,
       },
       "Password reset OTP email delivery failed",
     );
-
-    throw error;
+    return;
   }
 
   logger.info(
@@ -300,28 +313,41 @@ export const verifyPasswordResetOtp = async (
 
   const now = new Date();
 
+  if (!challenge || challenge.verifiedAt !== null) {
+    throw createInvalidOtpError();
+  }
+
   if (
-    !challenge ||
     challenge.expiresAt <= now ||
-    challenge.verifiedAt !== null ||
     challenge.attempts >= env.PASSWORD_RESET_MAX_ATTEMPTS
   ) {
-    if (challenge) {
-      await authRepository.deletePasswordResetById(challenge.id);
-    }
-
+    await authRepository.deletePasswordResetChallenge(
+      challenge.id,
+      challenge.otpHash,
+      challenge.expiresAt,
+    );
     throw createInvalidOtpError();
   }
 
   const otpMatches = verifyPasswordResetOtpHash(input.otp, challenge.otpHash);
 
- 
   if (!otpMatches) {
-    const updatedChallenge =
-      await authRepository.incrementPasswordResetAttempts(challenge.id);
+    const updatedChallenge = await authRepository.incrementPasswordResetAttempts(
+      challenge.id,
+      challenge.otpHash,
+      challenge.expiresAt,
+      env.PASSWORD_RESET_MAX_ATTEMPTS,
+    );
 
-    if (updatedChallenge.attempts >= env.PASSWORD_RESET_MAX_ATTEMPTS) {
-      await authRepository.deletePasswordResetById(challenge.id);
+    if (
+      updatedChallenge.count === 1 &&
+      challenge.attempts + 1 >= env.PASSWORD_RESET_MAX_ATTEMPTS
+    ) {
+      await authRepository.deletePasswordResetChallenge(
+        challenge.id,
+        challenge.otpHash,
+        challenge.expiresAt,
+      );
     }
 
     throw createInvalidOtpError();
@@ -335,11 +361,19 @@ export const verifyPasswordResetOtp = async (
     Date.now() + env.PASSWORD_RESET_TOKEN_TTL_MINUTES * 60 * 1000,
   );
 
-  await authRepository.markPasswordResetVerified(
+  const verification = await authRepository.markPasswordResetVerified(
     challenge.id,
+    challenge.otpHash,
+    challenge.expiresAt,
+    now,
+    env.PASSWORD_RESET_MAX_ATTEMPTS,
     resetTokenHash,
     resetTokenExpiresAt,
   );
+
+  if (verification.count !== 1) {
+    throw createInvalidOtpError();
+  }
 
   logger.info(
     {
@@ -389,8 +423,14 @@ export const resetUserPassword = async (
   const user = await authRepository.resetPasswordAndDeleteChallenge(
     challenge.id,
     challenge.userId,
+    resetTokenHash,
+    new Date(),
     passwordHash,
   );
+
+  if (!user) {
+    throw createInvalidResetSessionError();
+  }
 
   logger.info(
     {

@@ -1,3 +1,4 @@
+import type { Prisma } from "../../generated/prisma/client.js";
 import { prisma } from "../../lib/prisma.js";
 
 interface CreateNoteRecordInput {
@@ -30,6 +31,117 @@ const publicActivitySelect = {
   noteTitle: true,
   createdAt: true,
 } as const;
+
+export const restoreNoteInTransaction = async (
+  transaction: Prisma.TransactionClient,
+  noteId: string,
+  userId: string,
+) => {
+  const note = await transaction.note.findFirst({
+    where: {
+      id: noteId,
+      userId,
+      deletedAt: {
+        not: null,
+      },
+    },
+    select: publicNoteSelect,
+  });
+
+  if (!note) {
+    return null;
+  }
+
+  const update = await transaction.note.updateMany({
+    where: {
+      id: noteId,
+      userId,
+      deletedAt: {
+        not: null,
+      },
+    },
+    data: {
+      deletedAt: null,
+    },
+  });
+
+  if (update.count !== 1) {
+    return null;
+  }
+
+  const restoredNote = await transaction.note.findFirst({
+    where: {
+      id: noteId,
+      userId,
+      deletedAt: null,
+    },
+    select: publicNoteSelect,
+  });
+
+  if (!restoredNote) {
+    return null;
+  }
+
+  await transaction.noteActivity.create({
+    data: {
+      userId,
+      noteId: restoredNote.id,
+      type: "RESTORED",
+      noteTitle: restoredNote.title,
+    },
+  });
+
+  return restoredNote;
+};
+
+export const permanentlyDeleteNoteInTransaction = async (
+  transaction: Prisma.TransactionClient,
+  noteId: string,
+  userId: string,
+) => {
+  const note = await transaction.note.findFirst({
+    where: {
+      id: noteId,
+      userId,
+      deletedAt: {
+        not: null,
+      },
+    },
+    select: {
+      id: true,
+      title: true,
+    },
+  });
+
+  if (!note) {
+    return null;
+  }
+
+  const deleted = await transaction.note.deleteMany({
+    where: {
+      id: noteId,
+      userId,
+      deletedAt: {
+        not: null,
+      },
+    },
+  });
+
+  if (deleted.count !== 1) {
+    return null;
+  }
+
+  await transaction.noteActivity.create({
+    data: {
+      userId,
+      noteId: null,
+      type: "PERMANENTLY_DELETED",
+      noteTitle: note.title,
+    },
+  });
+
+  return note;
+};
 
 export const noteRepository = {
   async create(input: CreateNoteRecordInput) {
@@ -273,14 +385,20 @@ export const noteRepository = {
         return null;
       }
 
-      await transaction.note.update({
+      const update = await transaction.note.updateMany({
         where: {
-          id: note.id,
+          id: noteId,
+          userId,
+          deletedAt: null,
         },
         data: {
           deletedAt: new Date(),
         },
       });
+
+      if (update.count !== 1) {
+        return null;
+      }
 
       await transaction.noteActivity.create({
         data: {
@@ -296,82 +414,15 @@ export const noteRepository = {
   },
 
   async restoreByIdAndUserId(noteId: string, userId: string) {
-    return prisma.$transaction(async (transaction) => {
-      const note = await transaction.note.findFirst({
-        where: {
-          id: noteId,
-          userId,
-          deletedAt: {
-            not: null,
-          },
-        },
-        select: publicNoteSelect,
-      });
-
-      if (!note) {
-        return null;
-      }
-
-      const restoredNote = await transaction.note.update({
-        where: {
-          id: note.id,
-        },
-        data: {
-          deletedAt: null,
-        },
-        select: publicNoteSelect,
-      });
-
-      await transaction.noteActivity.create({
-        data: {
-          userId,
-          noteId: restoredNote.id,
-          type: "RESTORED",
-          noteTitle: restoredNote.title,
-        },
-      });
-
-      return restoredNote;
-    });
+    return prisma.$transaction((transaction) =>
+      restoreNoteInTransaction(transaction, noteId, userId),
+    );
   },
 
   async permanentlyDeleteByIdAndUserId(noteId: string, userId: string) {
-    return prisma.$transaction(async (transaction) => {
-      const note = await transaction.note.findFirst({
-        where: {
-          id: noteId,
-          userId,
-          deletedAt: {
-            not: null,
-          },
-        },
-        select: {
-          id: true,
-          title: true,
-        },
-      });
-
-      if (!note) {
-        return null;
-      }
-
-      await transaction.noteActivity.create({
-        data: {
-          userId,
-          noteId: null,
-          type: "PERMANENTLY_DELETED",
-          noteTitle: note.title,
-        },
-      });
-
-      await transaction.note.delete({
-        where: {
-          id: note.id,
-        },
-      });
-
-      return note;
-    });
+    return prisma.$transaction((transaction) =>
+      permanentlyDeleteNoteInTransaction(transaction, noteId, userId),
+    );
   },
 
   async getStatsByUserId(userId: string, startOfWeek: Date) {

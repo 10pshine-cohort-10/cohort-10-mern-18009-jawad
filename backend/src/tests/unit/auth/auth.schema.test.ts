@@ -55,4 +55,61 @@ describe("Authentication and profile validation", () => {
       }).success,
     ).to.equal(false);
   });
+
+  it("enforces bcrypt's 72-byte limit for ASCII and multibyte passwords", () => {
+    const asciiPassword = "A".repeat(69) + "a1!"; // 72 bytes
+    const unicodePassword = "A".repeat(67) + "éa1!"; // 72 bytes
+    const oversizedUnicodePassword = "A".repeat(68) + "éa1!"; // 73 bytes
+
+    expect(
+      registerSchema.safeParse({
+        fullName: "Test User",
+        username: "testuser",
+        email: "test@example.com",
+        phoneNumber: "+923001234567",
+        city: "Lahore",
+        gender: "MALE",
+        password: asciiPassword,
+        confirmPassword: asciiPassword,
+      }).success,
+    ).to.equal(true);
+    expect(
+      registerSchema.safeParse({
+        fullName: "Test User",
+        username: "testuser",
+        email: "test@example.com",
+        phoneNumber: "+923001234567",
+        city: "Lahore",
+        gender: "MALE",
+        password: unicodePassword,
+        confirmPassword: unicodePassword,
+      }).success,
+    ).to.equal(true);
+    expect(
+      registerSchema.safeParse({
+        fullName: "Test User",
+        username: "testuser",
+        email: "test@example.com",
+        phoneNumber: "+923001234567",
+        city: "Lahore",
+        gender: "MALE",
+        password: oversizedUnicodePassword,
+        confirmPassword: oversizedUnicodePassword,
+      }).success,
+    ).to.equal(false);
+    expect(
+      loginSchema.safeParse({
+        identifier: "test@example.com",
+        password: oversizedUnicodePassword,
+      }).success,
+    ).to.equal(false);
+  });
+
+  it("does not allow email changes through the general profile update schema", () => {
+    expect(
+      updateProfileSchema.safeParse({
+        email: "new@example.com",
+      }).success,
+    ).to.equal(false);
+  });
 });

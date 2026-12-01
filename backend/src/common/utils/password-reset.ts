@@ -7,7 +7,10 @@ import {
 
 import { env } from "../../config/env.js";
 
-const hashValue = (purpose: "otp" | "reset-token", value: string): string => {
+const hashValue = (
+  purpose: "otp" | "reset-token" | "email-change-otp",
+  value: string,
+): string => {
   return createHmac("sha256", env.PASSWORD_RESET_SECRET)
     .update(`${purpose}:${value}`)
     .digest("hex");
@@ -41,6 +44,21 @@ export const verifyPasswordResetOtpHash = (
   storedHash: string,
 ): boolean => {
   return safelyCompareHashes(hashPasswordResetOtp(otp), storedHash);
+};
+
+export const generateEmailChangeOtp = (): string => {
+  return randomInt(100_000, 1_000_000).toString();
+};
+
+export const hashEmailChangeOtp = (otp: string): string => {
+  return hashValue("email-change-otp", otp);
+};
+
+export const verifyEmailChangeOtpHash = (
+  otp: string,
+  storedHash: string,
+): boolean => {
+  return safelyCompareHashes(hashEmailChangeOtp(otp), storedHash);
 };
 
 export const generatePasswordResetToken = (): string => {

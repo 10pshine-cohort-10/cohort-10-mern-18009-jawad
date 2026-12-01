@@ -138,10 +138,21 @@ export const authRepository = {
     });
   },
 
-  incrementPasswordResetAttempts(id: string) {
-    return prisma.passwordReset.update({
+  incrementPasswordResetAttempts(
+    id: string,
+    otpHash: string,
+    expiresAt: Date,
+    maxAttempts: number,
+  ) {
+    return prisma.passwordReset.updateMany({
       where: {
         id,
+        otpHash,
+        expiresAt,
+        verifiedAt: null,
+        attempts: {
+          lt: maxAttempts,
+        },
       },
 
       data: {
@@ -150,24 +161,33 @@ export const authRepository = {
         },
       },
 
-      select: {
-        attempts: true,
-      },
     });
   },
 
   markPasswordResetVerified(
     id: string,
+    otpHash: string,
+    expiresAt: Date,
+    now: Date,
+    maxAttempts: number,
     resetTokenHash: string,
     resetTokenExpiresAt: Date,
   ) {
-    return prisma.passwordReset.update({
+    return prisma.passwordReset.updateMany({
       where: {
         id,
+        otpHash,
+        expiresAt: {
+          equals: expiresAt,
+          gt: now,
+        },
+        verifiedAt: null,
+        attempts: {
+          lt: maxAttempts,
+        },
       },
-
       data: {
-        verifiedAt: new Date(),
+        verifiedAt: now,
         resetTokenHash,
         resetTokenExpiresAt,
       },
@@ -205,11 +225,16 @@ export const authRepository = {
     });
   },
 
-  deletePasswordResetChallenge(id: string, otpHash: string) {
+  deletePasswordResetChallenge(
+    id: string,
+    otpHash: string,
+    expiresAt?: Date,
+  ) {
     return prisma.passwordReset.deleteMany({
       where: {
         id,
         otpHash,
+        ...(expiresAt ? { expiresAt } : {}),
       },
     });
   },
@@ -217,9 +242,29 @@ export const authRepository = {
   resetPasswordAndDeleteChallenge(
     resetId: string,
     userId: string,
+    resetTokenHash: string,
+    now: Date,
     passwordHash: string,
   ) {
     return prisma.$transaction(async (transaction) => {
+      const consumedChallenge = await transaction.passwordReset.deleteMany({
+        where: {
+          id: resetId,
+          userId,
+          resetTokenHash,
+          verifiedAt: {
+            not: null,
+          },
+          resetTokenExpiresAt: {
+            gt: now,
+          },
+        },
+      });
+
+      if (consumedChallenge.count !== 1) {
+        return null;
+      }
+
       const user = await transaction.user.update({
         where: {
           id: userId,
@@ -235,12 +280,6 @@ export const authRepository = {
         select: {
           email: true,
           fullName: true,
-        },
-      });
-
-      await transaction.passwordReset.delete({
-        where: {
-          id: resetId,
         },
       });
 

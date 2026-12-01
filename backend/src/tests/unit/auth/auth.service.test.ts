@@ -112,12 +112,14 @@ describe("Authentication service", () => {
   it("does not reveal unknown reset emails", async () => {
     sinon.stub(authRepository, "findUserForPasswordReset").resolves(null);
 
-    await requestPasswordReset({
+    const result = await requestPasswordReset({
       email: "missing@example.com",
     });
+
+    expect(result).to.equal(undefined);
   });
 
-  it("returns mail-service failure instead of reporting a sent OTP", async () => {
+  it("keeps email delivery failures indistinguishable from unknown accounts", async () => {
     const userId = "11111111-1111-4111-8111-111111111111";
 
     sinon.stub(authRepository, "findUserForPasswordReset").resolves({
@@ -147,22 +149,17 @@ describe("Authentication service", () => {
       .stub(authRepository, "deletePasswordResetChallenge")
       .resolves({ count: 1 });
 
-    try {
-      await requestPasswordReset({
-        email: "test@example.com",
-      });
-      expect.fail("Expected mail failure");
-    } catch (error) {
-      expect(error).to.be.instanceOf(AppError);
-      expect((error as AppError).code).to.equal("MAIL_SERVICE_UNAVAILABLE");
-      expect(deleteChallenge.calledOnce).to.equal(true);
-      expect(deleteChallenge.firstCall.args[0]).to.equal(
-        "22222222-2222-4222-8222-222222222222",
-      );
-      expect(deleteChallenge.firstCall.args[1]).to.equal(
-        upsertedOtpHash,
-      );
-    }
+    const result = await requestPasswordReset({
+      email: "test@example.com",
+    });
+
+    expect(result).to.equal(undefined);
+    expect(deleteChallenge.calledOnce).to.equal(true);
+    expect(deleteChallenge.firstCall.args[0]).to.equal(
+      "22222222-2222-4222-8222-222222222222",
+    );
+    expect(deleteChallenge.firstCall.args[1]).to.equal(upsertedOtpHash);
+    expect(deleteChallenge.firstCall.args[2]).to.be.instanceOf(Date);
   });
 
   it("rejects an expired or invalid reset OTP", async () => {
@@ -184,7 +181,9 @@ describe("Authentication service", () => {
       resetTokenHash: null,
       resetTokenExpiresAt: null,
     } as never);
-    sinon.stub(authRepository, "deletePasswordResetById").resolves();
+    const deleteChallenge = sinon
+      .stub(authRepository, "deletePasswordResetChallenge")
+      .resolves({ count: 1 });
 
     try {
       await verifyPasswordResetOtp({
@@ -197,6 +196,7 @@ describe("Authentication service", () => {
       expect((error as AppError).code).to.equal(
         "INVALID_OR_EXPIRED_RESET_OTP",
       );
+      expect(deleteChallenge.calledOnce).to.equal(true);
     }
   });
 
@@ -212,17 +212,17 @@ describe("Authentication service", () => {
       id: challengeId,
       userId,
       otpHash: hashPasswordResetOtp("123456"),
-      attempts: 0,
+      attempts: 4,
       expiresAt: new Date(Date.now() + 60_000),
       verifiedAt: null,
       resetTokenHash: null,
       resetTokenExpiresAt: null,
     } as never);
-    sinon.stub(authRepository, "incrementPasswordResetAttempts").resolves({
-      attempts: 5,
-    });
+    sinon
+      .stub(authRepository, "incrementPasswordResetAttempts")
+      .resolves({ count: 1 });
     const deleteChallenge = sinon
-      .stub(authRepository, "deletePasswordResetById")
+      .stub(authRepository, "deletePasswordResetChallenge")
       .resolves({ count: 1 });
 
     try {
@@ -236,7 +236,8 @@ describe("Authentication service", () => {
       expect((error as AppError).code).to.equal(
         "INVALID_OR_EXPIRED_RESET_OTP",
       );
-      expect(deleteChallenge.calledOnceWithExactly(challengeId)).to.equal(true);
+      expect(deleteChallenge.calledOnce).to.equal(true);
+      expect(deleteChallenge.firstCall.args[0]).to.equal(challengeId);
     }
   });
 
@@ -260,7 +261,7 @@ describe("Authentication service", () => {
     } as never);
     const markVerified = sinon
       .stub(authRepository, "markPasswordResetVerified")
-      .resolves({} as never);
+      .resolves({ count: 1 });
 
     const token = await verifyPasswordResetOtp({
       email: "test@example.com",
@@ -269,7 +270,9 @@ describe("Authentication service", () => {
 
     expect(token).to.be.a("string").and.not.empty;
     expect(markVerified.calledOnce).to.equal(true);
-    expect(markVerified.firstCall.args[1]).to.equal(hashPasswordResetToken(token));
+    expect(markVerified.firstCall.args[5]).to.equal(
+      hashPasswordResetToken(token),
+    );
   });
 
   it("rejects reuse of the current password during reset", async () => {

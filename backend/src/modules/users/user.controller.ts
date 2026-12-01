@@ -1,12 +1,19 @@
 import type { Request, RequestHandler } from "express";
 
 import { AppError } from "../../common/errors/app-error.js";
+import { clearAuthCookie } from "../../common/utils/auth-cookie.js";
 
-import type { UpdateProfileInput } from "./user.schema.js";
+import type {
+  RequestEmailChangeInput,
+  UpdateProfileInput,
+  VerifyEmailChangeInput,
+} from "./user.schema.js";
 import {
   replaceUserProfileImage,
+  requestUserEmailChange,
   updateUserProfile,
   removeUserProfileImage,
+  verifyUserEmailChange,
 } from "./user.service.js";
 
 const getAuthenticatedUserId = (request: Request): string => {
@@ -33,6 +40,54 @@ export const updateMe: RequestHandler = async (request, response, next) => {
     response.status(200).json({
       success: true,
       message: "Profile updated successfully",
+      data: {
+        user,
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const requestMyEmailChange: RequestHandler = async (
+  request,
+  response,
+  next,
+) => {
+  try {
+    const userId = getAuthenticatedUserId(request);
+    await requestUserEmailChange(
+      userId,
+      request.body as RequestEmailChangeInput,
+    );
+
+    response.setHeader("Cache-Control", "no-store");
+    response.status(200).json({
+      success: true,
+      message: "If the address can be used, a verification code has been sent.",
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const verifyMyEmailChange: RequestHandler = async (
+  request,
+  response,
+  next,
+) => {
+  try {
+    const userId = getAuthenticatedUserId(request);
+    const user = await verifyUserEmailChange(
+      userId,
+      request.body as VerifyEmailChangeInput,
+    );
+
+    clearAuthCookie(response);
+    response.setHeader("Cache-Control", "no-store");
+    response.status(200).json({
+      success: true,
+      message: "Recovery email changed. Please log in again.",
       data: {
         user,
       },

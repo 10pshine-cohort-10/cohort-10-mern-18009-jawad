@@ -43,6 +43,7 @@ model User {
 
   notes          Note[]
   passwordReset  PasswordReset?
+  emailChange    EmailChange?
   noteActivities NoteActivity[]
 
   @@index([createdAt])
@@ -102,4 +103,21 @@ model PasswordReset {
 
   @@index([expiresAt])
   @@map("password_resets")
+}
+
+model EmailChange {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @unique @map("user_id") @db.Uuid
+  oldEmail  String   @map("old_email") @db.VarChar(255)
+  newEmail  String   @map("new_email") @db.VarChar(255)
+  otpHash   String   @map("otp_hash") @db.VarChar(64)
+  attempts  Int      @default(0)
+  expiresAt DateTime @map("expires_at") @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([expiresAt])
+  @@map("email_changes")
 }

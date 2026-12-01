@@ -57,6 +57,33 @@ const normalizeError = (error: unknown): AppError => {
       );
     }
 
+    if (error.code === "LIMIT_FIELD_VALUE") {
+      return new AppError("A multipart form field is too large", 413, {
+        code: "PROFILE_IMAGE_FIELD_TOO_LARGE",
+      });
+    }
+
+    if (error.code === "LIMIT_PART_COUNT") {
+      return new AppError("Multipart request contains too many parts", 413, {
+        code: "PROFILE_IMAGE_TOO_MANY_PARTS",
+      });
+    }
+
+    if (error.code === "LIMIT_FIELD_COUNT") {
+      return new AppError("Multipart request contains too many fields", 400, {
+        code: "PROFILE_IMAGE_TOO_MANY_FIELDS",
+      });
+    }
+
+    if (
+      error.code === "LIMIT_FILE_COUNT" ||
+      error.code === "LIMIT_UNEXPECTED_FILE"
+    ) {
+      return new AppError("Only one profile image is allowed", 400, {
+        code: "PROFILE_IMAGE_FILE_COUNT_INVALID",
+      });
+    }
+
     return new AppError("Profile image upload request is invalid", 400, {
       code: "PROFILE_IMAGE_UPLOAD_ERROR",
     });

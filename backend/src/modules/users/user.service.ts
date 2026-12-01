@@ -3,15 +3,31 @@ import {
   deleteProfileImage,
   uploadProfileImage,
 } from "../../common/utils/cloudinary-image.js";
+import {
+  generateEmailChangeOtp,
+  hashEmailChangeOtp,
+  verifyEmailChangeOtpHash,
+} from "../../common/utils/password-reset.js";
+import { verifyPassword } from "../../common/utils/password.js";
+import { env } from "../../config/env.js";
 import { logger } from "../../lib/logger.js";
+import { emailChangeEmailService } from "../auth/auth-email.service.js";
 
 import type { PublicUser } from "../auth/auth.types.js";
 
 import { userRepository } from "./user.repository.js";
-import type { UpdateProfileInput } from "./user.schema.js";
+import type {
+  RequestEmailChangeInput,
+  UpdateProfileInput,
+  VerifyEmailChangeInput,
+} from "./user.schema.js";
+
+export const profileImageStorage = {
+  upload: uploadProfileImage,
+  delete: deleteProfileImage,
+};
 
 interface ProfileConflict {
-  email: string;
   username: string;
   phoneNumber: string;
 }
@@ -29,12 +45,6 @@ const createConflictError = (
   conflict: ProfileConflict,
   input: UpdateProfileInput,
 ): AppError => {
-  if (input.email !== undefined && conflict.email === input.email) {
-    return new AppError("An account with this email already exists", 409, {
-      code: "EMAIL_ALREADY_IN_USE",
-    });
-  }
-
   if (input.username !== undefined && conflict.username === input.username) {
     return new AppError("This username is already taken", 409, {
       code: "USERNAME_ALREADY_IN_USE",
@@ -100,6 +110,176 @@ export const updateUserProfile = async (
   }
 };
 
+const createInvalidEmailChangeOtpError = (): AppError =>
+  new AppError("The email verification code is invalid or has expired", 400, {
+    code: "INVALID_OR_EXPIRED_EMAIL_CHANGE_OTP",
+  });
+
+export const requestUserEmailChange = async (
+  userId: string,
+  input: RequestEmailChangeInput,
+): Promise<void> => {
+  const user = await userRepository.findEmailChangeUser(userId);
+
+  if (!user) {
+    throw new AppError("User profile was not found", 404, {
+      code: "USER_NOT_FOUND",
+    });
+  }
+
+  if (!(await verifyPassword(input.currentPassword, user.passwordHash))) {
+    throw new AppError("Current password is incorrect", 401, {
+      code: "CURRENT_PASSWORD_INVALID",
+    });
+  }
+
+  if (input.email === user.email) {
+    throw new AppError("This is already the account email address", 409, {
+      code: "EMAIL_ADDRESS_UNCHANGED",
+    });
+  }
+
+  if (await userRepository.findEmailConflict(userId, input.email)) {
+    throw new AppError("An account with this email already exists", 409, {
+      code: "EMAIL_ALREADY_IN_USE",
+    });
+  }
+
+  const otp = generateEmailChangeOtp();
+  const otpHash = hashEmailChangeOtp(otp);
+  const expiresAt = new Date(
+    Date.now() + env.PASSWORD_RESET_OTP_TTL_MINUTES * 60 * 1000,
+  );
+  const challenge = await userRepository.upsertEmailChangeChallenge(
+    userId,
+    user.email,
+    input.email,
+    otpHash,
+    expiresAt,
+  );
+
+  try {
+    await emailChangeEmailService.sendOtp({
+      email: input.email,
+      fullName: user.fullName,
+      otp,
+      expiresInMinutes: env.PASSWORD_RESET_OTP_TTL_MINUTES,
+    });
+  } catch (error) {
+    try {
+      await userRepository.deleteEmailChangeChallenge(
+        challenge.id,
+        otpHash,
+        input.email,
+        expiresAt,
+      );
+    } catch (cleanupError) {
+      logger.error(
+        {
+          err: cleanupError,
+          userId,
+        },
+        "Failed to clean up an undelivered email change challenge",
+      );
+    }
+
+    throw error;
+  }
+
+  logger.info({ userId }, "Email change verification code sent");
+};
+
+export const verifyUserEmailChange = async (
+  userId: string,
+  input: VerifyEmailChangeInput,
+): Promise<PublicUser> => {
+  const challenge = await userRepository.findEmailChangeChallenge(userId);
+  const now = new Date();
+
+  if (!challenge) {
+    throw createInvalidEmailChangeOtpError();
+  }
+
+  if (
+    challenge.expiresAt <= now ||
+    challenge.attempts >= env.PASSWORD_RESET_MAX_ATTEMPTS
+  ) {
+    await userRepository.deleteEmailChangeChallenge(
+      challenge.id,
+      challenge.otpHash,
+      challenge.newEmail,
+      challenge.expiresAt,
+    );
+    throw createInvalidEmailChangeOtpError();
+  }
+
+  if (!verifyEmailChangeOtpHash(input.otp, challenge.otpHash)) {
+    const updated = await userRepository.incrementEmailChangeAttempts(
+      challenge.id,
+      userId,
+      challenge.otpHash,
+      challenge.newEmail,
+      challenge.expiresAt,
+      env.PASSWORD_RESET_MAX_ATTEMPTS,
+    );
+
+    if (
+      updated.count === 1 &&
+      challenge.attempts + 1 >= env.PASSWORD_RESET_MAX_ATTEMPTS
+    ) {
+      await userRepository.deleteEmailChangeChallenge(
+        challenge.id,
+        challenge.otpHash,
+        challenge.newEmail,
+        challenge.expiresAt,
+      );
+    }
+
+    throw createInvalidEmailChangeOtpError();
+  }
+
+  try {
+    const result = await userRepository.confirmEmailChange(
+      challenge,
+      now,
+      env.PASSWORD_RESET_MAX_ATTEMPTS,
+    );
+
+    if (!result) {
+      throw createInvalidEmailChangeOtpError();
+    }
+
+    logger.info({ userId }, "Account recovery email changed");
+
+    void emailChangeEmailService.sendNotice({
+      email: result.oldEmail,
+      fullName: result.user.fullName,
+    }).catch((error: unknown) => {
+      logger.warn(
+        {
+          err: error,
+          userId,
+        },
+        "Recovery email change notification could not be delivered",
+      );
+    });
+
+    return result.user;
+  } catch (error) {
+    if (error instanceof AppError) {
+      throw error;
+    }
+
+    if (isPrismaErrorCode(error, "P2002")) {
+      throw new AppError("An account with this email already exists", 409, {
+        code: "EMAIL_ALREADY_IN_USE",
+      });
+    }
+
+    throw error;
+  }
+};
+
 export const replaceUserProfileImage = async (
   userId: string,
   profileImageFile: Express.Multer.File,
@@ -115,7 +295,7 @@ export const replaceUserProfileImage = async (
   let uploadedImage;
 
   try {
-    uploadedImage = await uploadProfileImage(profileImageFile);
+    uploadedImage = await profileImageStorage.upload(profileImageFile);
   } catch (error) {
     logger.error(
       {
@@ -131,17 +311,19 @@ export const replaceUserProfileImage = async (
     });
   }
 
-  let updatedUser: PublicUser;
+  let updatedUser: PublicUser | null;
 
   try {
-    updatedUser = await userRepository.updateProfileImage(
+    updatedUser = await userRepository.replaceProfileImageIfCurrent(
       userId,
+      existingProfile.profileImageUrl,
+      existingProfile.profileImagePublicId,
       uploadedImage.url,
       uploadedImage.publicId,
     );
   } catch (error) {
     try {
-      await deleteProfileImage(uploadedImage.publicId);
+      await profileImageStorage.delete(uploadedImage.publicId);
     } catch (cleanupError) {
       logger.error(
         {
@@ -166,12 +348,34 @@ export const replaceUserProfileImage = async (
     });
   }
 
+  if (!updatedUser) {
+    try {
+      await profileImageStorage.delete(uploadedImage.publicId);
+    } catch (cleanupError) {
+      logger.error(
+        {
+          err: cleanupError,
+          publicId: uploadedImage.publicId,
+        },
+        "New profile image cleanup failed after a concurrent image change",
+      );
+    }
+
+    throw new AppError(
+      "Profile image changed while this upload was processing; try again",
+      409,
+      {
+        code: "PROFILE_IMAGE_CHANGED",
+      },
+    );
+  }
+
   if (
     existingProfile.profileImagePublicId &&
     existingProfile.profileImagePublicId !== uploadedImage.publicId
   ) {
     try {
-      await deleteProfileImage(existingProfile.profileImagePublicId);
+      await profileImageStorage.delete(existingProfile.profileImagePublicId);
     } catch (error) {
       /*
        * Database already points to the
@@ -220,8 +424,28 @@ export const removeUserProfileImage = async (
   let user: PublicUser;
 
   try {
-    user = await userRepository.clearProfileImage(userId);
+    const clearedUser = await userRepository.clearProfileImage(
+      userId,
+      existingProfile.profileImageUrl,
+      existingProfile.profileImagePublicId,
+    );
+
+    if (!clearedUser) {
+      throw new AppError(
+        "Profile image changed while this request was processing",
+        409,
+        {
+          code: "PROFILE_IMAGE_CHANGED",
+        },
+      );
+    }
+
+    user = clearedUser;
   } catch (error) {
+    if (error instanceof AppError) {
+      throw error;
+    }
+
     logger.error(
       {
         err: error,
@@ -241,7 +465,7 @@ export const removeUserProfileImage = async (
   }
 
   try {
-    await deleteProfileImage(existingProfile.profileImagePublicId);
+    await profileImageStorage.delete(existingProfile.profileImagePublicId);
   } catch (error) {
     if (existingProfile.profileImageUrl) {
       try {

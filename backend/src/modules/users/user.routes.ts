@@ -6,13 +6,23 @@ import {
   validateProfileImage,
 } from "../../common/middleware/upload-profile-image.middleware.js";
 import { validateBody } from "../../common/middleware/validate.middleware.js";
+import {
+  emailChangeRequestLimiter,
+  emailChangeVerificationLimiter,
+} from "../../common/middleware/auth-rate-limit.middleware.js";
 
 import {
   updateMe,
   updateMyProfileImage,
   deleteMyProfileImage,
+  requestMyEmailChange,
+  verifyMyEmailChange,
 } from "./user.controller.js";
-import { updateProfileSchema } from "./user.schema.js";
+import {
+  requestEmailChangeSchema,
+  updateProfileSchema,
+  verifyEmailChangeSchema,
+} from "./user.schema.js";
 
 export const userRouter = Router();
 
@@ -21,6 +31,22 @@ userRouter.patch(
   authenticate,
   validateBody(updateProfileSchema),
   updateMe,
+);
+
+userRouter.post(
+  "/me/email-change/request",
+  authenticate,
+  emailChangeRequestLimiter,
+  validateBody(requestEmailChangeSchema),
+  requestMyEmailChange,
+);
+
+userRouter.post(
+  "/me/email-change/verify",
+  authenticate,
+  emailChangeVerificationLimiter,
+  validateBody(verifyEmailChangeSchema),
+  verifyMyEmailChange,
 );
 
 userRouter.patch(

@@ -13,6 +13,11 @@ interface PasswordResetOtpEmailInput extends EmailRecipient {
   expiresInMinutes: number;
 }
 
+interface EmailChangeOtpEmailInput extends EmailRecipient {
+  otp: string;
+  expiresInMinutes: number;
+}
+
 const escapeHtml = (value: string): string => {
   return value.replace(/[&<>"']/g, (character) => {
     const entities: Record<string, string> = {
@@ -350,4 +355,104 @@ export const sendPasswordResetSuccessEmail = async ({
         "If you did not make this change, secure your email account immediately.",
     }),
   });
+};
+
+export const sendEmailChangeOtpEmail = async ({
+  email,
+  fullName,
+  otp,
+  expiresInMinutes,
+}: EmailChangeOtpEmailInput): Promise<void> => {
+  if (!mailer || !env.MAIL_FROM_EMAIL) {
+    throw new AppError("Email verification service is unavailable", 503, {
+      code: "EMAIL_CHANGE_MAIL_UNAVAILABLE",
+    });
+  }
+
+  try {
+    await mailer.sendMail({
+      from: {
+        name: env.MAIL_FROM_NAME,
+        address: env.MAIL_FROM_EMAIL,
+      },
+      to: email,
+      subject: "Verify your new Notes App email address",
+      text: [
+        `Hello ${fullName},`,
+        "",
+        "A request was made to change the email address on your Notes App account.",
+        `Your verification code is: ${otp}`,
+        `This code expires in ${expiresInMinutes} minutes.`,
+        "",
+        "If you did not make this request, do not share this code and secure your account.",
+        "",
+        "Regards,",
+        "Notes App Team",
+      ].join("\n"),
+      html: renderEmailTemplate({
+        heading: "Verify your new email address",
+        greeting: `Hello ${fullName},`,
+        paragraphs: [
+          "A request was made to change the email address on your Notes App account.",
+          `Enter this code to verify the new address. It expires in ${expiresInMinutes} minutes.`,
+        ],
+        code: otp,
+        notice:
+          "If you did not make this request, do not share this code and secure your account.",
+      }),
+    });
+  } catch (error) {
+    logger.error(
+      {
+        err: error,
+        recipientPresent: Boolean(email),
+      },
+      "Email change verification code could not be sent",
+    );
+
+    throw new AppError("Email verification code could not be sent", 502, {
+      code: "EMAIL_CHANGE_MAIL_FAILED",
+    });
+  }
+};
+
+export const sendEmailChangeNoticeEmail = async ({
+  email,
+  fullName,
+}: EmailRecipient): Promise<void> => {
+  if (!mailer || !env.MAIL_FROM_EMAIL) {
+    return;
+  }
+
+  await mailer.sendMail({
+    from: {
+      name: env.MAIL_FROM_NAME,
+      address: env.MAIL_FROM_EMAIL,
+    },
+    to: email,
+    subject: "Your Notes App recovery email was changed",
+    text: [
+      `Hello ${fullName},`,
+      "",
+      "The recovery email address on your Notes App account was changed.",
+      "If you did not make this change, reset your password and contact support.",
+      "",
+      "Regards,",
+      "Notes App Team",
+    ].join("\n"),
+    html: renderEmailTemplate({
+      heading: "Recovery email changed",
+      greeting: `Hello ${fullName},`,
+      paragraphs: [
+        "The recovery email address on your Notes App account was changed.",
+      ],
+      notice:
+        "If you did not make this change, reset your password and contact support.",
+    }),
+  });
+};
+
+export const emailChangeEmailService = {
+  sendOtp: sendEmailChangeOtpEmail,
+  sendNotice: sendEmailChangeNoticeEmail,
 };

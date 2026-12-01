@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-const NOTE_TITLE_MAX_LENGTH = 200;
+export const NOTE_TITLE_MAX_LENGTH = 200;
 const NOTE_CONTENT_MAX_LENGTH = 100_000;
 
 export const createNoteSchema = z
@@ -9,8 +9,8 @@ export const createNoteSchema = z
       .string()
       .trim()
       .min(1, "Note title is required")
-      .max(
-        NOTE_TITLE_MAX_LENGTH,
+      .refine(
+        (value) => Array.from(value).length <= NOTE_TITLE_MAX_LENGTH,
         `Note title cannot exceed ${NOTE_TITLE_MAX_LENGTH} characters`,
       ),
 
@@ -33,8 +33,8 @@ export const updateNoteSchema = z
       .string()
       .trim()
       .min(1, "Note title cannot be empty")
-      .max(
-        NOTE_TITLE_MAX_LENGTH,
+      .refine(
+        (value) => Array.from(value).length <= NOTE_TITLE_MAX_LENGTH,
         `Note title cannot exceed ${NOTE_TITLE_MAX_LENGTH} characters`,
       )
       .optional(),

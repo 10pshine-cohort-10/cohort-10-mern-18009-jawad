@@ -45,10 +45,13 @@ const citySchema = z
   .max(100, "City cannot exceed 100 characters")
   .regex(/^[\p{L}\p{M}\s.'-]+$/u, "City contains invalid characters");
 
-const passwordSchema = z
-  .string()
+const bcryptPasswordSchema = z.string().refine(
+  (value) => Buffer.byteLength(value, "utf8") <= 72,
+  "Password cannot exceed bcrypt's 72-byte limit",
+);
+
+const passwordSchema = bcryptPasswordSchema
   .min(8, "Password must contain at least 8 characters")
-  .max(72, "Password cannot exceed 72 characters")
   .regex(/[a-z]/, "Password must contain a lowercase letter")
   .regex(/[A-Z]/, "Password must contain an uppercase letter")
   .regex(/\d/, "Password must contain a number")
@@ -84,10 +87,8 @@ export const loginSchema = z
       .min(3, "Email or username must contain at least 3 characters")
       .max(255, "Email or username is too long"),
 
-    password: z
-      .string()
-      .min(1, "Password is required")
-      .max(72, "Password cannot exceed 72 characters"),
+    password: bcryptPasswordSchema
+      .min(1, "Password is required"),
   })
   .strict();
 
